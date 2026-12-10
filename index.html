@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR-проєкт: Архітектура розподілених систем</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; background: #f4f7f9; color: #333; margin: 0; }
+        .container { max-width: 900px; margin: 20px auto; padding: 20px; }
+        .header { text-align: center; margin-bottom: 40px; }
+        .header h1 { font-size: 2.2rem; color: #2c3e50; }
+        .header p { font-size: 1.1rem; color: #555; }
+        .card { background: white; border-radius: 12px; box-shadow: 0 4px 25px rgba(0,0,0,0.08); margin-bottom: 30px; }
+        .card-header { background: #34495e; color: white; padding: 20px; border-radius: 12px 12px 0 0; text-align: center; }
+        .card-body { padding: 25px; }
+        .btn { display: inline-block; padding: 15px 30px; background: #3498db; color: white !important; text-decoration: none; border-radius: 8px; transition: background 0.3s ease; font-weight: bold; }
+        .btn:hover { background: #2980b9; }
+        .ml-notice { background: #e74c3c; color: white; padding: 15px; border-radius: 8px; margin: 20px 0; text-align: center; font-weight: bold; }
+        .feature { margin-bottom: 15px; } 
+        .feature h3 { margin-bottom: 5px; color: #2c3e50; }
+        .author-info { background: #ecf0f1; padding: 20px; border-radius: 8px; margin-top: 30px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🎓 WebXR-візуалізація: Архітектура розподілених систем</h1>
+            <p>Інтерактивне лабораторне середовище для вивчення хмарних технологій</p>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><h2>🚀 Демонстрація</h2></div>
+            <div class="card-body" style="text-align: center;">
+                <p>Запустіть інтерактивне 3D-середовище прямо у браузері. Проєкт дозволяє наочно дослідити принципи роботи високонавантажених освітніх платформ, керувати трафіком та спостерігати за роботою алгоритмів машинного навчання в реальному часі.</p>
+                <p><em>Підтримується управління мишею та клавіатурою (WASD) на ПК, а також перегляд на мобільних пристроях.</em></p>
+                <br>
+                <a href="./demo.html" class="btn">📱 Запустити інтерактивну симуляцію</a>
+            </div>
+        </div>
+        
+        <div class="card">
+            <div class="card-header"><h2>✨ Функціональність та архітектура</h2></div>
+            <div class="card-body">
+                <div class="feature">
+                    <h3>🏢 Відмовостійкість (Failover) та Дата-центри</h3>
+                    <p>Візуалізація фізичної інфраструктури: основного та резервного серверів (Primary & Secondary Nodes). Демонстрація механізмів високої доступності — миттєвого перемикання трафіку на резервний вузол при критичному перевантаженні системи.</p>
+                </div>
+                <div class="feature">
+                    <h3>🧩 Мікросервісна архітектура та Оркестрація</h3>
+                    <p>Динамічна генерація ізольованих мікросервісів (віртуальних контейнерів). Наочне спостереження за життєвим циклом сервісів: від ініціалізації в черзі до повного розгортання та автоматичного знищення при спаді активності користувачів.</p>
+                </div>
+                <div class="feature">
+                    <h3>🤖 ML: Предиктивне масштабування (TensorFlow.js)</h3>
+                    <p>Інтегрована нейронна мережа, що навчається безпосередньо у браузері на історичних даних. Алгоритм аналізує хвилеподібні сплески трафіку студентів і завчасно виділяє обчислювальні ресурси до настання пікового навантаження, запобігаючи збоям.</p>
+                </div>
+                <div class="feature">
+                    <h3>🎛️ Інтерактивний моніторинг</h3>
+                    <p>Вбудована панель керування дозволяє користувачеві самостійно провокувати збої системи, регулювати обсяг ручного навантаження та переглядати детальну статистику кластера в реальному часі.</p>
+                </div>
+                <div class="ml-notice">Проєкт включає інтеграцію реального машинного навчання на базі бібліотеки TensorFlow.js.</div>
+            </div>
+        </div>
+
+        <div class="author-info">
+            <h3>👨‍🎓 Автор проєкту</h3>
+            <p><strong>Ім'я:</strong> Харченко Олександр Євгенович</p>
+            <p><strong>Група:</strong> Ім-25</p>
+            <p><strong>Дисципліна:</strong> Інноваційні цифрові технології в освіті</p>
+            <p><strong>Викладач:</strong> Семеріков Сергій Олексійович</p>
+            <p><strong>Рік:</strong> 2026 рік</p>
+        </div>
+    </div>
+</body>
+</html>
