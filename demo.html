@@ -501,6 +501,7 @@
         </div>
         <input type="range" id="manual-load-slider" min="10" max="100" value="50">
       </div>
+      <button id="spike-btn" class="btn" style="background-color: #c0392b; margin-top: 12px;">⚡ Сплеск трафіку (Збій)</button>
     </div>
 
     <div id="info-panel" class="panel">
@@ -650,6 +651,7 @@
 
       // --- СИСТЕМНА ЛОГІКА ---
       let isMLMode = false;
+      let spikeUntil = 0;
       let blocks = []; 
       let serviceCounter = 0;
       const dataGroup = document.getElementById('data-blocks-group');
@@ -658,6 +660,15 @@
       const serverLink = document.getElementById('server-link');
       const gatewayNode = document.getElementById('gateway-node');
       const clusterState = document.getElementById('cluster-state');
+      const spikeBtn = document.getElementById('spike-btn');
+
+      spikeBtn.addEventListener('click', () => {
+        if (Date.now() < spikeUntil) {
+          spikeUntil = 0;
+        } else {
+          spikeUntil = Date.now() + 8000;
+        }
+      });
 
       const SERVICE_TYPES = [
         { name: 'Auth Service', tag: 'a-octahedron', attrs: { radius: '0.13' }, color: '#3498DB', desc: 'Сервіс автентифікації студентів та викладачів (JWT / OAuth2). Контролює доступ до курсів.' },
@@ -676,9 +687,20 @@
       manualSlider.addEventListener('input', (e) => { manualDisplay.textContent = e.target.value + '%'; });
 
       setInterval(() => {
-        let timeNorm = (Date.now() % 20000) / 20000; 
-        let realTraffic = (Math.sin(timeNorm * Math.PI * 2) + 1) / 2 * 0.8 + 0.1; 
+        let now = Date.now();
+        let timeNorm = (now % 20000) / 20000; 
+        let isSpike = now < spikeUntil;
+        let realTraffic = isSpike ? 0.95 : ((Math.sin(timeNorm * Math.PI * 2) + 1) / 2 * 0.8 + 0.1);
         document.getElementById('real-traffic-val').textContent = `${Math.round(realTraffic * 100)}%`;
+
+        if (isSpike) {
+          const secLeft = Math.ceil((spikeUntil - now) / 1000);
+          spikeBtn.textContent = `⏹ Сплеск 95% (${secLeft}с)`;
+          spikeBtn.style.backgroundColor = '#e74c3c';
+        } else {
+          spikeBtn.textContent = '⚡ Сплеск трафіку (Збій)';
+          spikeBtn.style.backgroundColor = '#c0392b';
+        }
 
         let allocatedResources = 0;
 
