@@ -126,31 +126,40 @@
         this.anchorRequested = false;
         this.needsInitialPlacement = false;
         this.arFrameCount = 0;
+        this.fixedPosition = null;
+        this.fixedQuaternion = null;
 
         sceneEl.addEventListener('enter-vr', () => {
           if (!sceneEl.is('ar-mode')) return;
           if (floorGrid) floorGrid.setAttribute('visible', 'false');
           if (cameraEl) {
             cameraEl.setAttribute('wasd-controls', 'enabled', false);
+            cameraEl.setAttribute('look-controls', 'enabled', false);
+            cameraEl.object3D.position.set(0, 0, 0);
+            cameraEl.object3D.rotation.set(0, 0, 0);
             if (cameraEl.components['mouse-zoom']) {
               cameraEl.components['mouse-zoom'].enabled = false;
             }
           }
           if (schemeEl) {
             schemeEl.object3D.matrixAutoUpdate = true;
-            // Зменшуємо масштаб для зручного огляду зблизька у кімнаті
             schemeEl.object3D.scale.set(0.45, 0.45, 0.45);
           }
           this.needsInitialPlacement = true;
           this.anchorRequested = false;
           this.xrAnchor = null;
           this.arFrameCount = 0;
+          this.fixedPosition = null;
+          this.fixedQuaternion = null;
         });
 
         sceneEl.addEventListener('exit-vr', () => {
           if (floorGrid) floorGrid.setAttribute('visible', 'true');
           if (cameraEl) {
             cameraEl.setAttribute('wasd-controls', 'enabled', true);
+            cameraEl.setAttribute('look-controls', 'enabled', true);
+            cameraEl.object3D.position.set(0, 1.6, 0);
+            cameraEl.object3D.rotation.set(0, 0, 0);
             if (cameraEl.components['mouse-zoom']) {
               cameraEl.components['mouse-zoom'].enabled = true;
             }
@@ -166,6 +175,8 @@
           this.xrAnchor = null;
           this.anchorRequested = false;
           this.needsInitialPlacement = false;
+          this.fixedPosition = null;
+          this.fixedQuaternion = null;
         });
       },
       tick: function () {
@@ -173,26 +184,27 @@
         if (!sceneEl.is('ar-mode')) return;
 
         const schemeEl = document.getElementById('ar-scheme');
-        const cameraEl = document.getElementById('main-camera');
         const xrSession = sceneEl.xrSession;
         const frame = sceneEl.frame;
-        if (!schemeEl || !cameraEl || !xrSession || !frame) return;
+        if (!schemeEl || !xrSession || !frame) return;
 
         const refSpace = sceneEl.renderer.xr.getReferenceSpace();
         if (!refSpace) return;
 
-        // Чекаємо 2 кадри, щоб WebXR встиг оновити позицію камери, і фіксуємо схему перед користувачем
+        const viewerPose = frame.getViewerPose(refSpace);
+        if (!viewerPose) return;
+
+        // Чекаємо реального 6DoF трекінгу камери через WebXR viewerPose і фіксуємо схему один раз у просторі
         if (this.needsInitialPlacement) {
           this.arFrameCount++;
-          if (this.arFrameCount < 2) return;
+          if (viewerPose.emulatedPosition && this.arFrameCount < 45) return;
 
-          const camObj = cameraEl.object3D;
-          const camPos = new THREE.Vector3();
-          const camQuat = new THREE.Quaternion();
-          camObj.getWorldPosition(camPos);
-          camObj.getWorldQuaternion(camQuat);
+          const vpPos = viewerPose.transform.position;
+          const vpOri = viewerPose.transform.orientation;
+          const camPos = new THREE.Vector3(vpPos.x, vpPos.y, vpPos.z);
+          const camQuat = new THREE.Quaternion(vpOri.x, vpOri.y, vpOri.z, vpOri.w);
 
-          // Камера в Three.js завжди дивиться вздовж локальної осі -Z
+          // У WebXR камера дивиться вздовж локальної осі -Z
           const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
           const forward = new THREE.Vector3(camForward.x, 0, camForward.z);
           if (forward.lengthSq() < 0.0001) {
@@ -201,23 +213,27 @@
             forward.normalize();
           }
 
-          // Ставимо схему за 1.6 м перед камерою на зручній висоті та фіксуємо її у просторі
-          const placePos = camPos.clone().addScaledVector(forward, 1.6);
-          placePos.y = Math.max(0, camPos.y - 0.55);
+          // Розміщуємо схему за 1.5 м перед початковою позицією камери і фіксуємо у світових координатах
+          const placePos = camPos.clone().addScaledVector(forward, 1.5);
+          placePos.y = camPos.y - 0.5;
 
-          schemeEl.object3D.position.copy(placePos);
           const yaw = Math.atan2(-forward.x, -forward.z);
-          schemeEl.object3D.rotation.set(0, yaw, 0);
+          const placeQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0));
+
+          this.fixedPosition = placePos;
+          this.fixedQuaternion = placeQuat;
+          schemeEl.object3D.position.copy(placePos);
+          schemeEl.object3D.quaternion.copy(placeQuat);
           schemeEl.object3D.updateMatrixWorld(true);
 
           this.needsInitialPlacement = false;
         }
 
         // Якщо браузер підтримує WebXR Anchors, прив'язуємо схему до фізичного якоря
-        if (!this.anchorRequested && typeof frame.createAnchor === 'function') {
+        if (!this.anchorRequested && this.fixedPosition && typeof frame.createAnchor === 'function') {
           this.anchorRequested = true;
-          const pos = schemeEl.object3D.position;
-          const quat = schemeEl.object3D.quaternion;
+          const pos = this.fixedPosition;
+          const quat = this.fixedQuaternion;
           const anchorPose = new XRRigidTransform(
             { x: pos.x, y: pos.y, z: pos.z },
             { x: quat.x, y: quat.y, z: quat.z, w: quat.w }
@@ -225,7 +241,7 @@
           frame.createAnchor(anchorPose, refSpace).then((anchor) => {
             this.xrAnchor = anchor;
           }).catch(() => {
-            // Якщо якір недоступний, схема залишається зафіксованою у світових координатах local-floor
+            // Якщо якір недоступний, схема залишається зафіксованою у світових координатах refSpace
           });
         }
 
@@ -237,6 +253,9 @@
             schemeEl.object3D.position.set(p.x, p.y, p.z);
             schemeEl.object3D.quaternion.set(o.x, o.y, o.z, o.w);
           }
+        } else if (this.fixedPosition && this.fixedQuaternion) {
+          schemeEl.object3D.position.copy(this.fixedPosition);
+          schemeEl.object3D.quaternion.copy(this.fixedQuaternion);
         }
       }
     });
