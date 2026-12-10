@@ -124,6 +124,8 @@
         const cameraEl = document.getElementById('main-camera');
         this.xrAnchor = null;
         this.anchorRequested = false;
+        this.needsInitialPlacement = false;
+        this.arFrameCount = 0;
 
         sceneEl.addEventListener('enter-vr', () => {
           if (!sceneEl.is('ar-mode')) return;
@@ -134,14 +136,15 @@
               cameraEl.components['mouse-zoom'].enabled = false;
             }
           }
-          // Гарантуємо фіксоване положення схеми у фізичному просторі
           if (schemeEl) {
             schemeEl.object3D.matrixAutoUpdate = true;
-            schemeEl.setAttribute('position', '0 0 -4');
-            schemeEl.setAttribute('rotation', '0 0 0');
+            // Зменшуємо масштаб для зручного огляду зблизька у кімнаті
+            schemeEl.object3D.scale.set(0.45, 0.45, 0.45);
           }
+          this.needsInitialPlacement = true;
           this.anchorRequested = false;
           this.xrAnchor = null;
+          this.arFrameCount = 0;
         });
 
         sceneEl.addEventListener('exit-vr', () => {
@@ -152,11 +155,17 @@
               cameraEl.components['mouse-zoom'].enabled = true;
             }
           }
+          if (schemeEl) {
+            schemeEl.object3D.position.set(0, 0, -4);
+            schemeEl.object3D.rotation.set(0, 0, 0);
+            schemeEl.object3D.scale.set(1, 1, 1);
+          }
           if (this.xrAnchor && typeof this.xrAnchor.delete === 'function') {
             this.xrAnchor.delete();
           }
           this.xrAnchor = null;
           this.anchorRequested = false;
+          this.needsInitialPlacement = false;
         });
       },
       tick: function () {
@@ -164,12 +173,45 @@
         if (!sceneEl.is('ar-mode')) return;
 
         const schemeEl = document.getElementById('ar-scheme');
+        const cameraEl = document.getElementById('main-camera');
         const xrSession = sceneEl.xrSession;
         const frame = sceneEl.frame;
-        if (!schemeEl || !xrSession || !frame) return;
+        if (!schemeEl || !cameraEl || !xrSession || !frame) return;
 
         const refSpace = sceneEl.renderer.xr.getReferenceSpace();
         if (!refSpace) return;
+
+        // Чекаємо 2 кадри, щоб WebXR встиг оновити позицію камери, і фіксуємо схему перед користувачем
+        if (this.needsInitialPlacement) {
+          this.arFrameCount++;
+          if (this.arFrameCount < 2) return;
+
+          const camObj = cameraEl.object3D;
+          const camPos = new THREE.Vector3();
+          const camQuat = new THREE.Quaternion();
+          camObj.getWorldPosition(camPos);
+          camObj.getWorldQuaternion(camQuat);
+
+          // Камера в Three.js завжди дивиться вздовж локальної осі -Z
+          const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
+          const forward = new THREE.Vector3(camForward.x, 0, camForward.z);
+          if (forward.lengthSq() < 0.0001) {
+            forward.set(0, 0, -1);
+          } else {
+            forward.normalize();
+          }
+
+          // Ставимо схему за 1.6 м перед камерою на зручній висоті та фіксуємо її у просторі
+          const placePos = camPos.clone().addScaledVector(forward, 1.6);
+          placePos.y = Math.max(0, camPos.y - 0.55);
+
+          schemeEl.object3D.position.copy(placePos);
+          const yaw = Math.atan2(-forward.x, -forward.z);
+          schemeEl.object3D.rotation.set(0, yaw, 0);
+          schemeEl.object3D.updateMatrixWorld(true);
+
+          this.needsInitialPlacement = false;
+        }
 
         // Якщо браузер підтримує WebXR Anchors, прив'язуємо схему до фізичного якоря
         if (!this.anchorRequested && typeof frame.createAnchor === 'function') {
@@ -183,7 +225,7 @@
           frame.createAnchor(anchorPose, refSpace).then((anchor) => {
             this.xrAnchor = anchor;
           }).catch(() => {
-            // Якщо якір недоступний, схема залишається зафіксованою через local-floor referenceSpace
+            // Якщо якір недоступний, схема залишається зафіксованою у світових координатах local-floor
           });
         }
 
