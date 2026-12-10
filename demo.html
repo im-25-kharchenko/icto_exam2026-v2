@@ -413,6 +413,9 @@
     #train-btn { background-color: #8e44ad; box-shadow: 0 4px 10px rgba(142, 68, 173, 0.4); }
     #train-btn:hover { background-color: #9b59b6; }
     #train-btn:disabled { background-color: #555; cursor: not-allowed; box-shadow: none; color: #888;}
+    #spike-btn { background-color: #c0392b; box-shadow: 0 4px 10px rgba(192, 57, 43, 0.4); margin-top: 14px; }
+    #spike-btn:hover { background-color: #e74c3c; }
+    #spike-btn:disabled { background-color: #e67e22; cursor: wait; box-shadow: none; }
     
     #hint { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.6); color: white; padding: 8px 20px; border-radius: 20px; font-size: 14px; pointer-events: none; z-index: 1000;}
 
@@ -501,7 +504,7 @@
         </div>
         <input type="range" id="manual-load-slider" min="10" max="100" value="50">
       </div>
-      <button id="spike-btn" class="btn" style="background-color: #c0392b; margin-top: 12px;">⚡ Сплеск трафіку (Збій)</button>
+      <button id="spike-btn" class="btn" type="button">⚡ Сплеск трафіку (5с)</button>
     </div>
 
     <div id="info-panel" class="panel">
@@ -651,7 +654,6 @@
 
       // --- СИСТЕМНА ЛОГІКА ---
       let isMLMode = false;
-      let spikeUntil = 0;
       let blocks = []; 
       let serviceCounter = 0;
       const dataGroup = document.getElementById('data-blocks-group');
@@ -660,15 +662,6 @@
       const serverLink = document.getElementById('server-link');
       const gatewayNode = document.getElementById('gateway-node');
       const clusterState = document.getElementById('cluster-state');
-      const spikeBtn = document.getElementById('spike-btn');
-
-      spikeBtn.addEventListener('click', () => {
-        if (Date.now() < spikeUntil) {
-          spikeUntil = 0;
-        } else {
-          spikeUntil = Date.now() + 8000;
-        }
-      });
 
       const SERVICE_TYPES = [
         { name: 'Auth Service', tag: 'a-octahedron', attrs: { radius: '0.13' }, color: '#3498DB', desc: 'Сервіс автентифікації студентів та викладачів (JWT / OAuth2). Контролює доступ до курсів.' },
@@ -686,21 +679,28 @@
       });
       manualSlider.addEventListener('input', (e) => { manualDisplay.textContent = e.target.value + '%'; });
 
-      setInterval(() => {
-        let now = Date.now();
-        let timeNorm = (now % 20000) / 20000; 
-        let isSpike = now < spikeUntil;
-        let realTraffic = isSpike ? 0.95 : ((Math.sin(timeNorm * Math.PI * 2) + 1) / 2 * 0.8 + 0.1);
-        document.getElementById('real-traffic-val').textContent = `${Math.round(realTraffic * 100)}%`;
+      const spikeBtn = document.getElementById('spike-btn');
+      let spikeUntil = 0;
 
-        if (isSpike) {
-          const secLeft = Math.ceil((spikeUntil - now) / 1000);
-          spikeBtn.textContent = `⏹ Сплеск 95% (${secLeft}с)`;
-          spikeBtn.style.backgroundColor = '#e74c3c';
-        } else {
-          spikeBtn.textContent = '⚡ Сплеск трафіку (Збій)';
-          spikeBtn.style.backgroundColor = '#c0392b';
+      spikeBtn.addEventListener('click', () => {
+        spikeUntil = Date.now() + 5000;
+        spikeBtn.disabled = true;
+        spikeBtn.textContent = "🔥 Пік трафіку (5с)...";
+      });
+
+      setInterval(() => {
+        const now = Date.now();
+        let timeNorm = (now % 20000) / 20000; 
+        let realTraffic = (Math.sin(timeNorm * Math.PI * 2) + 1) / 2 * 0.8 + 0.1;
+        if (now < spikeUntil) {
+          realTraffic = 0.95;
+          const leftSec = Math.ceil((spikeUntil - now) / 1000);
+          spikeBtn.textContent = `🔥 Пік трафіку (${leftSec}с)...`;
+        } else if (spikeBtn.disabled) {
+          spikeBtn.disabled = false;
+          spikeBtn.textContent = "⚡ Сплеск трафіку (5с)";
         }
+        document.getElementById('real-traffic-val').textContent = `${Math.round(realTraffic * 100)}%`;
 
         let allocatedResources = 0;
 
