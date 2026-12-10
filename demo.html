@@ -2,6 +2,7 @@
 <html lang="uk">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>WebXR & TensorFlow.js: Тренування ML для Автомасштабування</title>
   
   <script src="https://aframe.io/releases/1.3.0/aframe.min.js"></script>
@@ -259,6 +260,117 @@
         }
       }
     });
+
+    // Глобальний стан симуляції для 60fps візуалізації потоків і зв'язків
+    window.cloudSimState = { realTraffic: 0.3, isCrashed: false, activeX: -2, blocks: [] };
+
+    // Анімований потік запитів (пакети трафіку від шлюзу до активного сервера + синхронізація при Failover)
+    AFRAME.registerComponent('traffic-flow', {
+      init: function () {
+        this.poolSize = 24;
+        this.particles = [];
+        this.failoverPulses = [];
+        const geo = new THREE.SphereGeometry(0.045, 8, 8);
+        const group = new THREE.Group();
+
+        for (let i = 0; i < this.poolSize; i++) {
+          const mat = new THREE.MeshBasicMaterial({ color: 0x34dbcb });
+          const mesh = new THREE.Mesh(geo, mat);
+          group.add(mesh);
+          this.particles.push({
+            mesh,
+            progress: i / this.poolSize,
+            speed: 0.45 + (i % 5) * 0.06,
+            arcHeight: 0.35 + (i % 3) * 0.12
+          });
+        }
+
+        // Імпульси перемикання на каналі між Main і Backup серверами
+        const pulseGeo = new THREE.SphereGeometry(0.055, 8, 8);
+        for (let i = 0; i < 6; i++) {
+          const mat = new THREE.MeshBasicMaterial({ color: 0xf39c12 });
+          const mesh = new THREE.Mesh(pulseGeo, mat);
+          mesh.visible = false;
+          group.add(mesh);
+          this.failoverPulses.push({ mesh, progress: i / 6 });
+        }
+
+        this.el.setObject3D('traffic-mesh', group);
+      },
+      tick: function (time, delta) {
+        const dt = Math.min((delta || 16) / 1000, 0.05);
+        const state = window.cloudSimState;
+        const activeCount = Math.max(4, Math.round(state.realTraffic * this.poolSize));
+        const targetColor = state.isCrashed ? 0xf39c12 : 0x34dbcb;
+        const startX = 0, startY = 0.7, startZ = 1.8;
+        const endX = state.activeX, endY = 0.85, endZ = 0;
+
+        for (let i = 0; i < this.poolSize; i++) {
+          const p = this.particles[i];
+          if (i >= activeCount) {
+            p.mesh.visible = false;
+            continue;
+          }
+          p.mesh.visible = true;
+          p.mesh.material.color.setHex(targetColor);
+          p.progress = (p.progress + dt * p.speed * (0.7 + state.realTraffic)) % 1;
+
+          const t = p.progress;
+          const x = startX + (endX - startX) * t;
+          const z = startZ + (endZ - startZ) * t;
+          const y = startY + (endY - startY) * t + Math.sin(t * Math.PI) * p.arcHeight;
+          p.mesh.position.set(x, y, z);
+        }
+
+        for (let i = 0; i < this.failoverPulses.length; i++) {
+          const fp = this.failoverPulses[i];
+          fp.mesh.visible = state.isCrashed;
+          if (!state.isCrashed) continue;
+          fp.progress = (fp.progress + dt * 0.9) % 1;
+          fp.mesh.position.set(-2 + 4 * fp.progress, 0.2, 0);
+        }
+      }
+    });
+
+    // Динамічні лінії зв'язку між активним сервером і кожним мікросервісом
+    AFRAME.registerComponent('service-links', {
+      init: function () {
+        this.maxLines = 40;
+        const positions = new Float32Array(this.maxLines * 2 * 3);
+        this.geometry = new THREE.BufferGeometry();
+        this.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        this.geometry.setDrawRange(0, 0);
+
+        this.material = new THREE.LineBasicMaterial({
+          color: 0x34dbcb,
+          transparent: true,
+          opacity: 0.45
+        });
+        this.lines = new THREE.LineSegments(this.geometry, this.material);
+        this.el.setObject3D('links-mesh', this.lines);
+      },
+      tick: function () {
+        const state = window.cloudSimState;
+        const blocks = state.blocks || [];
+        const posAttr = this.geometry.getAttribute('position');
+        const count = Math.min(blocks.length, this.maxLines);
+
+        this.material.color.setHex(state.isCrashed ? 0xf39c12 : 0x34dbcb);
+
+        for (let i = 0; i < count; i++) {
+          const bPos = blocks[i].el.object3D.position;
+          const idx = i * 6;
+          posAttr.array[idx] = state.activeX;
+          posAttr.array[idx + 1] = 1.35;
+          posAttr.array[idx + 2] = 0;
+          posAttr.array[idx + 3] = bPos.x;
+          posAttr.array[idx + 4] = bPos.y;
+          posAttr.array[idx + 5] = bPos.z;
+        }
+        posAttr.needsUpdate = true;
+        this.geometry.setDrawRange(0, count * 2);
+      }
+    });
   </script>
 
   <style>
@@ -303,54 +415,110 @@
     #train-btn:disabled { background-color: #555; cursor: not-allowed; box-shadow: none; color: #888;}
     
     #hint { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.6); color: white; padding: 8px 20px; border-radius: 20px; font-size: 14px; pointer-events: none; z-index: 1000;}
+
+    #ui-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 1000; }
+    #ui-overlay .panel, #ui-overlay #mobile-toolbar { pointer-events: auto; }
+    #ui-overlay.hud-hidden .panel:not(#info-panel) { display: none !important; }
+
+    #mobile-toolbar { display: none; }
+    .mob-btn {
+      background: rgba(15, 20, 25, 0.92); color: #ecf0f1; border: 1px solid #444;
+      padding: 9px 12px; border-radius: 20px; font-size: 13px; font-weight: 600;
+      cursor: pointer; backdrop-filter: blur(6px); touch-action: manipulation;
+    }
+    .mob-btn.active { border-color: #34dbcb; color: #34dbcb; }
+
+    /* Мобільна адаптація */
+    @media (max-width: 768px) {
+      #hint { display: none; }
+      .panel { padding: 12px 14px; border-radius: 10px; }
+      .panel-title { font-size: 12px; margin-bottom: 8px; padding-bottom: 6px; }
+      .metric-line { margin: 4px 0; font-size: 12px; }
+      .metric-value { font-size: 13px; }
+
+      #stats-dashboard {
+        top: 8px; left: 8px; right: 8px; min-width: 0; width: auto;
+        display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px;
+        padding: 10px 12px;
+      }
+      #stats-dashboard .panel-title,
+      #stats-dashboard hr { display: none; }
+
+      #ml-training-panel,
+      #control-panel {
+        display: none;
+        top: auto; left: 8px; right: 8px; bottom: 62px; width: auto;
+        max-height: 55vh; overflow-y: auto;
+      }
+      #ml-training-panel.mobile-open,
+      #control-panel.mobile-open { display: block; }
+
+      #info-panel {
+        left: 8px; right: 8px; bottom: 62px; width: auto;
+      }
+
+      #mobile-toolbar {
+        display: flex; gap: 8px; position: fixed; left: 10px; bottom: 12px;
+        z-index: 1001;
+      }
+      .btn { padding: 10px; font-size: 13px; touch-action: manipulation; }
+    }
   </style>
 </head>
 <body>
 
-  <div id="hint">Колесо миші — Зум. Наведіть курсор та клікайте на об'єкти!</div>
+  <div id="ui-overlay">
+    <div id="hint">Колесо миші — Зум. Наведіть курсор та клікайте на об'єкти!</div>
 
-  <div id="ml-training-panel" class="panel">
-    <div class="panel-title">🧠 TensorFlow.js Модель</div>
-    <div class="metric-line">Стан мережі: <span id="tf-status" class="metric-value status-fail">Не навчена</span></div>
-    <div class="metric-line">Епоха навчання: <span id="tf-epoch" class="metric-value">0 / 100</span></div>
-    <div class="metric-line">Помилка (Loss): <span id="tf-loss" class="metric-value">--</span></div>
-    <div style="font-size: 12px; color: #95a5a6; margin-top: 10px; margin-bottom: 10px;">Модель вивчає циклічність трафіку студентів для предиктивного масштабування.</div>
-    <button id="train-btn" class="btn">▶ Почати тренування</button>
-  </div>
-  
-  <div id="stats-dashboard" class="panel">
-    <div class="panel-title">Моніторинг Серверів</div>
-    <div class="metric-line">Реальний Трафік: <span id="real-traffic-val" class="metric-value" style="color: #34dbcb;">30%</span></div>
-    <div class="metric-line">Виділено ресурсів: <span id="allocated-val" class="metric-value">30%</span></div>
-    <hr style="border:0; border-top:1px solid #444; margin:10px 0;">
-    <div class="metric-line">Стан кластера: <span id="cluster-state" class="metric-value status-ok">СТАБІЛЬНО</span></div>
-    <div class="metric-line">Активні сервіси: <span id="blocks-val" class="metric-value">0</span></div>
-  </div>
-
-  <div id="control-panel" class="panel">
-    <div class="panel-title">Управління Оркестратором</div>
-    <label class="switch-label">
-      <input type="checkbox" id="auto-mode-toggle">
-      Включити ML-Оркестратор
-    </label>
-    <div style="margin-top: 15px;">
-      <div style="display: flex; justify-content: space-between; font-size: 13px;">
-        <span>Ручне керування ресурсами:</span>
-        <span id="manual-load-display" style="font-weight:bold; color:#e67e22;">50%</span>
-      </div>
-      <input type="range" id="manual-load-slider" min="10" max="100" value="50">
+    <div id="ml-training-panel" class="panel">
+      <div class="panel-title">🧠 TensorFlow.js Модель</div>
+      <div class="metric-line">Стан мережі: <span id="tf-status" class="metric-value status-fail">Не навчена</span></div>
+      <div class="metric-line">Епоха навчання: <span id="tf-epoch" class="metric-value">0 / 100</span></div>
+      <div class="metric-line">Помилка (Loss): <span id="tf-loss" class="metric-value">--</span></div>
+      <div style="font-size: 12px; color: #95a5a6; margin-top: 10px; margin-bottom: 10px;">Модель вивчає циклічність трафіку студентів для предиктивного масштабування.</div>
+      <button id="train-btn" class="btn">▶ Почати тренування</button>
     </div>
-  </div>
+    
+    <div id="stats-dashboard" class="panel">
+      <div class="panel-title">Моніторинг Серверів</div>
+      <div class="metric-line">Трафік: <span id="real-traffic-val" class="metric-value" style="color: #34dbcb;">30%</span></div>
+      <div class="metric-line">Ресурси: <span id="allocated-val" class="metric-value">30%</span></div>
+      <hr style="border:0; border-top:1px solid #444; margin:10px 0;">
+      <div class="metric-line">Кластер: <span id="cluster-state" class="metric-value status-ok">СТАБІЛЬНО</span></div>
+      <div class="metric-line">Сервіси: <span id="blocks-val" class="metric-value">0</span></div>
+    </div>
 
-  <div id="info-panel" class="panel">
-    <div id="close-btn">✕</div>
-    <h3 id="info-title">Назва</h3>
-    <p id="info-desc">Опис...</p>
+    <div id="control-panel" class="panel">
+      <div class="panel-title">Управління Оркестратором</div>
+      <label class="switch-label">
+        <input type="checkbox" id="auto-mode-toggle">
+        Включити ML-Оркестратор
+      </label>
+      <div style="margin-top: 15px;">
+        <div style="display: flex; justify-content: space-between; font-size: 13px;">
+          <span>Ручне керування ресурсами:</span>
+          <span id="manual-load-display" style="font-weight:bold; color:#e67e22;">50%</span>
+        </div>
+        <input type="range" id="manual-load-slider" min="10" max="100" value="50">
+      </div>
+    </div>
+
+    <div id="info-panel" class="panel">
+      <div id="close-btn">✕</div>
+      <h3 id="info-title">Назва</h3>
+      <p id="info-desc">Опис...</p>
+    </div>
+
+    <div id="mobile-toolbar">
+      <button id="mob-ml-btn" class="mob-btn" type="button">🧠 ML</button>
+      <button id="mob-ctrl-btn" class="mob-btn" type="button">🎛️ Керування</button>
+      <button id="mob-hud-btn" class="mob-btn" type="button">👁️</button>
+    </div>
   </div>
 
   <a-scene
     ar-fixed-scheme
-    webxr="referenceSpaceType: local-floor; optionalFeatures: local-floor, anchors;"
+    webxr="referenceSpaceType: local-floor; optionalFeatures: local-floor, anchors, dom-overlay; overlayElement: #ui-overlay"
     renderer="alpha: true; antialias: true;"
     cursor="rayOrigin: mouse; raycaster: objects: .clickable; lineHoverPrecision: 0.1"
     raycaster="objects: .clickable">
@@ -368,8 +536,15 @@
         <a-text value="BACKUP SERVER" position="-0.8 1.75 0" color="#7F8C8D" scale="0.6 0.6 0.6"></a-text>
       </a-entity>
 
-      <a-cylinder position="0 0.2 0" radius="0.05" height="4" rotation="0 0 90" color="#555" opacity="0.6"></a-cylinder>
+      <a-entity position="0 0.7 1.8">
+        <a-octahedron id="gateway-node" class="clickable" radius="0.22" color="#34dbcb" wireframe="true" animation="property: rotation; to: 0 360 0; loop: true; dur: 4000; easing: linear"></a-octahedron>
+        <a-text value="TRAFFIC IN" position="-0.45 0.35 0" color="#34dbcb" scale="0.45 0.45 0.45"></a-text>
+      </a-entity>
 
+      <a-cylinder id="server-link" position="0 0.2 0" radius="0.05" height="4" rotation="0 0 90" color="#555" opacity="0.6"></a-cylinder>
+
+      <a-entity id="traffic-flow-group" traffic-flow></a-entity>
+      <a-entity id="service-links" service-links></a-entity>
       <a-entity id="data-blocks-group"></a-entity>
     </a-entity>
     
@@ -399,6 +574,36 @@
 
       document.getElementById('server-main').addEventListener('click', () => showInfo("Основний Сервер (Primary Node)", "Обробляє 100% запитів у штатному режимі. Якщо 'Реальний трафік' значно перевищить 'Виділені ресурси', сервер перевантажиться і спалахне червоним.", "#3498DB"));
       document.getElementById('server-backup').addEventListener('click', () => showInfo("Резервний Сервер (Secondary Node)", "Гарячий резерв. Миттєво підхоплює всі мікросервіси (Failover) на себе, якщо основний сервер падає.", "#f39c12"));
+      document.getElementById('gateway-node').addEventListener('click', () => showInfo("Вхідний Шлюз (API Gateway)", "Приймає потоки запитів від студентів і спрямовує пакети трафіку до активного вузла кластера.", "#34dbcb"));
+
+      // Мобільне меню панелей
+      const uiOverlay = document.getElementById('ui-overlay');
+      const mlPanel = document.getElementById('ml-training-panel');
+      const ctrlPanel = document.getElementById('control-panel');
+      const mobMlBtn = document.getElementById('mob-ml-btn');
+      const mobCtrlBtn = document.getElementById('mob-ctrl-btn');
+      const mobHudBtn = document.getElementById('mob-hud-btn');
+
+      function toggleMobilePanel(panel, btn, otherPanel, otherBtn) {
+        const opening = !panel.classList.contains('mobile-open');
+        otherPanel.classList.remove('mobile-open');
+        otherBtn.classList.remove('active');
+        panel.classList.toggle('mobile-open', opening);
+        btn.classList.toggle('active', opening);
+        uiOverlay.classList.remove('hud-hidden');
+        mobHudBtn.classList.remove('active');
+      }
+
+      mobMlBtn.addEventListener('click', () => toggleMobilePanel(mlPanel, mobMlBtn, ctrlPanel, mobCtrlBtn));
+      mobCtrlBtn.addEventListener('click', () => toggleMobilePanel(ctrlPanel, mobCtrlBtn, mlPanel, mobMlBtn));
+      mobHudBtn.addEventListener('click', () => {
+        const hidden = uiOverlay.classList.toggle('hud-hidden');
+        mobHudBtn.classList.toggle('active', hidden);
+        mlPanel.classList.remove('mobile-open');
+        ctrlPanel.classList.remove('mobile-open');
+        mobMlBtn.classList.remove('active');
+        mobCtrlBtn.classList.remove('active');
+      });
 
       // --- TENSORFLOW.JS ---
       const model = tf.sequential();
@@ -446,10 +651,20 @@
       // --- СИСТЕМНА ЛОГІКА ---
       let isMLMode = false;
       let blocks = []; 
+      let serviceCounter = 0;
       const dataGroup = document.getElementById('data-blocks-group');
       const mainServerBox = document.getElementById('server-main');
       const backupServerBox = document.getElementById('server-backup');
+      const serverLink = document.getElementById('server-link');
+      const gatewayNode = document.getElementById('gateway-node');
       const clusterState = document.getElementById('cluster-state');
+
+      const SERVICE_TYPES = [
+        { name: 'Auth Service', tag: 'a-octahedron', attrs: { radius: '0.13' }, color: '#3498DB', desc: 'Сервіс автентифікації студентів та викладачів (JWT / OAuth2). Контролює доступ до курсів.' },
+        { name: 'Video Stream', tag: 'a-dodecahedron', attrs: { radius: '0.13' }, color: '#9B59B6', desc: 'Модуль потокового відео та записів лекцій з адаптивним бітрейтом.' },
+        { name: 'Test Engine', tag: 'a-box', attrs: { width: '0.2', height: '0.2', depth: '0.2' }, color: '#2ECC71', desc: 'Сервіс онлайн-тестування та автоматичної перевірки екзаменаційних завдань.' },
+        { name: 'Database Shard', tag: 'a-cone', attrs: { 'radius-bottom': '0.13', height: '0.24' }, color: '#F39C12', desc: 'Ізольований шард бази даних для збереження оцінок, прогресу та журналів активності.' }
+      ];
 
       autoToggle.addEventListener('change', (e) => {
         isMLMode = e.target.checked;
@@ -486,13 +701,17 @@
           mainServerBox.setAttribute('fbx-model', 'emissiveIntensity', 0.65);
           backupServerBox.setAttribute('fbx-model', 'color', '#F39C12');
           backupServerBox.setAttribute('fbx-model', 'emissiveIntensity', 0.45);
-          clusterState.textContent = "ЗБІЙ: НЕСТАЧА РЕСУРСІВ";
+          serverLink.setAttribute('color', '#F39C12');
+          gatewayNode.setAttribute('color', '#F39C12');
+          clusterState.textContent = "ЗБІЙ (FAILOVER)";
           clusterState.className = "metric-value status-fail";
         } else {
           mainServerBox.setAttribute('fbx-model', 'color', '#3498DB');
           mainServerBox.setAttribute('fbx-model', 'emissiveIntensity', 0.35);
           backupServerBox.setAttribute('fbx-model', 'color', '#7F8C8D');
           backupServerBox.setAttribute('fbx-model', 'emissiveIntensity', 0.2);
+          serverLink.setAttribute('color', '#555');
+          gatewayNode.setAttribute('color', '#34dbcb');
           clusterState.textContent = "ШТАТНА РОБОТА";
           clusterState.className = "metric-value status-ok";
         }
@@ -500,22 +719,22 @@
         let targetBlockCount = Math.floor(allocatedResources * 30);
         document.getElementById('blocks-val').textContent = targetBlockCount;
 
-        // Генерація мікросервісів
+        // Генерація типізованих мікросервісів
         while (blocks.length < targetBlockCount) {
-          let block = document.createElement('a-box');
-          block.setAttribute('width', '0.2'); 
-          block.setAttribute('height', '0.2'); 
-          block.setAttribute('depth', '0.2');
-          
-          block.setAttribute('wireframe', 'true'); 
-          block.classList.add('clickable'); 
+          const svc = SERVICE_TYPES[serviceCounter % SERVICE_TYPES.length];
+          serviceCounter++;
+
+          let block = document.createElement(svc.tag);
+          Object.entries(svc.attrs).forEach(([k, v]) => block.setAttribute(k, v));
+          block.setAttribute('wireframe', 'true');
+          block.classList.add('clickable');
           
           let offsetX = (Math.random() - 0.5) * 1.5; 
-          let y = 1.5 + Math.random() * 1.5; 
+          let y = 1.6 + Math.random() * 1.4; 
           let offsetZ = (Math.random() - 0.5) * 1.5;
           
           block.setAttribute('position', `${activeX + offsetX} ${y} ${offsetZ}`);
-          block.setAttribute('color', isCrashed ? '#F1C40F' : '#00FFCC');
+          block.setAttribute('color', svc.color);
           
           let speed = Math.max(300, 3000 - (allocatedResources * 2700));
           block.setAttribute('animation__rot', `property: rotation; to: 360 360 0; loop: true; dur: ${speed}; easing: linear`);
@@ -529,14 +748,14 @@
           block.addEventListener('click', (e) => {
             e.stopPropagation(); 
             showInfo(
-              "Мікросервіс (Docker-контейнер)", 
-              "Автономний модуль освітньої платформи (наприклад, сервіс тестів або відео). Оркестратор розгортає його, щоб впоратися з потоком студентів. Швидкість його обертання залежить від загального навантаження системи.", 
-              block.getAttribute('color')
+              `Мікросервіс: ${svc.name}`,
+              svc.desc,
+              svc.color
             );
           });
 
           dataGroup.appendChild(block);
-          blocks.push({ el: block, offsetX, y, offsetZ });
+          blocks.push({ el: block, offsetX, y, offsetZ, svc });
         }
 
         // Знищення мікросервісів
@@ -553,13 +772,17 @@
 
         // Міграція при Failover
         blocks.forEach(b => {
-          b.el.setAttribute('color', isCrashed ? '#F1C40F' : '#00FFCC');
           let currentPos = b.el.getAttribute('position');
           let targetX = activeX + b.offsetX;
           if (Math.abs(currentPos.x - targetX) > 0.5) {
             b.el.setAttribute('animation__move', `property: position; to: ${targetX} ${b.y} ${b.offsetZ}; dur: 800; easing: easeInOutQuad`);
           }
         });
+
+        window.cloudSimState.realTraffic = realTraffic;
+        window.cloudSimState.isCrashed = isCrashed;
+        window.cloudSimState.activeX = activeX;
+        window.cloudSimState.blocks = blocks;
 
       }, 500); 
     });
